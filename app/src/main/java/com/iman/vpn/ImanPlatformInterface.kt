@@ -14,7 +14,10 @@ class ImanPlatformInterface(
     override fun usePlatformAutoDetectInterfaceControl(): Boolean = true
 
     override fun autoDetectInterfaceControl(fd: Int) {
-        vpnService.protect(fd)
+        check(vpnService.protect(fd)) {
+            "IMAN VPN: Failed to protect outbound socket. " +
+                "The socket may be routed back into the VPN tunnel."
+        }
     }
 
     override fun openTun(options: TunOptions): Int {
@@ -30,19 +33,26 @@ class ImanPlatformInterface(
 
         while (ipv4.hasNext()) {
             val address = ipv4.next()
-            builder.addAddress(address.address(), address.prefix())
+            builder.addAddress(
+                address.address(),
+                address.prefix()
+            )
             hasIPv4 = true
         }
 
         while (ipv6.hasNext()) {
             val address = ipv6.next()
-            builder.addAddress(address.address(), address.prefix())
+            builder.addAddress(
+                address.address(),
+                address.prefix()
+            )
             hasIPv6 = true
         }
 
         if (options.autoRoute) {
             if (options.dnsMode.value != Libbox.DNSModeDisabled) {
                 val dns = options.dnsServerAddress
+
                 while (dns.hasNext()) {
                     builder.addDnsServer(dns.next())
                 }
@@ -58,11 +68,13 @@ class ImanPlatformInterface(
         }
 
         val include = options.includePackage
+
         while (include.hasNext()) {
             builder.addAllowedApplication(include.next())
         }
 
         val exclude = options.excludePackage
+
         while (exclude.hasNext()) {
             builder.addDisallowedApplication(exclude.next())
         }
@@ -94,18 +106,25 @@ class ImanPlatformInterface(
 
     override fun startDefaultInterfaceMonitor(
         listener: InterfaceUpdateListener
-    ) {}
+    ) {
+        // Not implemented yet.
+    }
 
     override fun closeDefaultInterfaceMonitor(
         listener: InterfaceUpdateListener
-    ) {}
+    ) {
+        // Not implemented yet.
+    }
 
     override fun getInterfaces(): NetworkInterfaceIterator {
         return object : NetworkInterfaceIterator {
+
             override fun hasNext(): Boolean = false
 
             override fun next(): io.nekohasekai.libbox.NetworkInterface {
-                throw NoSuchElementException()
+                throw NoSuchElementException(
+                    "No network interface is available"
+                )
             }
         }
     }
@@ -114,15 +133,25 @@ class ImanPlatformInterface(
 
     override fun includeAllNetworks(): Boolean = false
 
-    override fun clearDNSCache() {}
+    override fun clearDNSCache() {
+        // Not implemented yet.
+    }
 
     override fun readWIFIState(): WIFIState? = null
 
     override fun localDNSTransport(): LocalDNSTransport? = null
 
-    override fun startNeighborMonitor(listener: NeighborUpdateListener?) {}
+    override fun startNeighborMonitor(
+        listener: NeighborUpdateListener?
+    ) {
+        // Not implemented yet.
+    }
 
-    override fun closeNeighborMonitor(listener: NeighborUpdateListener?) {}
+    override fun closeNeighborMonitor(
+        listener: NeighborUpdateListener?
+    ) {
+        // Not implemented yet.
+    }
 
     override fun usePlatformShell(): Boolean = false
 
@@ -166,9 +195,18 @@ class ImanPlatformInterface(
         }
     }
 
-    override fun registerMyInterface(name: String?) {}
+    override fun registerMyInterface(name: String?) {
+        // Not implemented yet.
+    }
 
-    override fun sendNotification(notification: Notification) {}
+    override fun sendNotification(notification: Notification) {
+        // Not implemented yet.
+    }
 
-    override fun cancelNotification(identifier: String, typeID: Int) {}
+    override fun cancelNotification(
+        identifier: String,
+        typeID: Int
+    ) {
+        // Not implemented yet.
+    }
 }
