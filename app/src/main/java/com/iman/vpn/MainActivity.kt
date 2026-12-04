@@ -38,24 +38,43 @@ private val aqua = Color(0xFF62D8FF)
 
 @Composable
 private fun ImanVpnApp(store: EncryptedProfileStore) {
+
     val scope = rememberCoroutineScope()
     val repo = remember { SubscriptionRepository() }
 
+    val initialLoad = remember {
+        runCatching { store.load() }
+    }
+
     var profiles by remember {
-        mutableStateOf(store.load())
+        mutableStateOf(initialLoad.getOrDefault(emptyList()))
+    }
+
+    var storageReady by remember {
+        mutableStateOf(initialLoad.isSuccess)
     }
 
     var input by remember { mutableStateOf("") }
+    var sourceUrl by remember { mutableStateOf("") }
     var searchQuery by remember { mutableStateOf("") }
-    var engine by remember { mutableStateOf(EngineChoice.AUTO) }
 
-    var status by remember {
-        mutableStateOf("موتور اتصال هنوز به نسخه عملیاتی متصل نشده است")
+    var engine by remember {
+        mutableStateOf(EngineChoice.AUTO)
+    }
+
+    var selectedProfileId by remember {
+        mutableStateOf<String?>(null)
     }
 
     var busy by remember { mutableStateOf(false) }
-    var sourceUrl by remember { mutableStateOf("") }
     var showSources by remember { mutableStateOf(false) }
+
+    var status by remember {
+        mutableStateOf(
+            initialLoad.exceptionOrNull()?.message
+                ?: "برنامه آماده مدیریت پروفایل‌ها است."
+        )
+    }
 
     val starterSources = remember {
         listOf(
@@ -71,31 +90,60 @@ private fun ImanVpnApp(store: EncryptedProfileStore) {
         )
     }
 
-    fun add(text: String, source: String) {
+    fun persist(updated: List<ProxyProfile>): Boolean {
+        if (!storageReady) {
+            status = "ذخیره‌سازی در دسترس نیست؛ اطلاعات قبلی حفظ شده است."
+            return false
+        }
+
+        return try {
+            store.save(updated)
+            profiles = updated
+            true
+        } catch (e: Exception) {
+            status = e.message ?: "ذخیره اطلاعات ناموفق بود."
+            false
+        }
+    }
+
+    fun addProfiles(text: String, source: String): Boolean {
+        if (!storageReady) {
+            status = "ابتدا باید مشکل ذخیره‌سازی برطرف شود."
+            return false
+        }
+
         val parsed = LinkParser.parseInput(text, source)
 
         if (parsed.isEmpty()) {
-            status = "لینک معتبر پشتیبانی‌شده پیدا نشد"
-            return
+            status = "کانفیگ معتبر پشتیبانی‌شده پیدا نشد."
+            return false
         }
 
         val known = profiles.map { it.uri }.toSet()
         val fresh = parsed.filterNot { it.uri in known }
 
         if (fresh.isEmpty()) {
-            status = "همه کانفیگ‌ها قبلاً اضافه شده‌اند"
-            return
+            status = "همه کانفیگ‌ها قبلاً اضافه شده‌اند."
+            return false
         }
 
         val updated = profiles + fresh
 
-        try {
-            store.save(updated)
-            profiles = updated
-            status = "${fresh.size} کانفیگ جدید اضافه شد؛ ${parsed.size - fresh.size} مورد تکراری بود"
-        } catch (_: Exception) {
-            status = "ذخیره ناموفق بود؛ اطلاعات قبلی حفظ شد"
+        if (persist(updated)) {
+            status = "${fresh.size} پروفایل جدید اضافه شد."
+            return true
         }
+
+        return false
+    }
+
+    val visibleProfiles = profiles.filter { profile ->
+        val query = searchQuery.trim()
+
+        query.isEmpty() ||
+            profile.safeLabel().contains(query, true) ||
+            profile.protocol.contains(query, true) ||
+            profile.source.contains(query, true)
     }
 
     MaterialTheme(
@@ -106,356 +154,443 @@ private fun ImanVpnApp(store: EncryptedProfileStore) {
             onSurface = Color.White
         )
     ) {
-        Column(
-            Modifier
+
+        LazyColumn(
+            modifier = Modifier
                 .fillMaxSize()
                 .background(
                     Brush.verticalGradient(
                         listOf(Color(0xFF14233D), night)
                     )
-                )
-                .padding(horizontal = 18.dp)
+                ),
+            contentPadding = PaddingValues(
+                start = 18.dp,
+                end = 18.dp,
+                top = 24.dp,
+                bottom = 28.dp
+            ),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Spacer(Modifier.height(24.dp))
 
-            Text(
-                "IMAN VPN",
-                color = Color.White,
-                fontSize = 30.sp,
-                fontWeight = FontWeight.Black
-            )
+            item {
+                Text(
+                    "IMAN VPN",
+                    color = Color.White,
+                    fontSize = 30.sp,
+                    fontWeight = FontWeight.Black
+                )
 
-            Text(
-                "COMMUNITY • OPEN SOURCE • ANDROID",
-                color = aqua,
-                fontSize = 10.sp,
-                letterSpacing = 2.sp
-            )
-
-            Spacer(Modifier.height(18.dp))
-
-            Card(
-                colors = CardDefaults.cardColors(containerColor = card),
-                shape = RoundedCornerShape(24.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(
-                    Modifier.padding(18.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Box(
-                        Modifier
-                            .size(74.dp)
-                            .background(Color(0xFF1A3550), CircleShape),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            "I",
-                            color = aqua,
-                            fontSize = 34.sp,
-                            fontWeight = FontWeight.Black
-                        )
-                    }
-
-                    Spacer(Modifier.height(10.dp))
-
-                    Text(
-                        "مدیریت کانفیگ‌ها",
-                        color = Color.White,
-                        fontSize = 19.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-
-                    Text(
-                        "${profiles.size} پروفایل ذخیره‌شده",
-                        color = aqua,
-                        fontSize = 13.sp
-                    )
-
-                    Spacer(Modifier.height(8.dp))
-
-                    Text(
-                        status,
-                        color = Color(0xFFFFC979),
-                        fontSize = 11.sp
-                    )
-
-                    Spacer(Modifier.height(12.dp))
-
-                    Button(
-                        onClick = {
-                            status = "اتصال غیرفعال است: موتور VPN هنوز یکپارچه نشده است."
-                        },
-                        enabled = false,
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(14.dp)
-                    ) {
-                        Text("اتصال VPN — در انتظار موتور واقعی")
-                    }
-
-                    Text(
-                        "اتصال تا زمان آماده‌شدن موتور واقعی غیرفعال است.",
-                        color = Color.LightGray,
-                        fontSize = 10.sp
-                    )
-                }
+                Text(
+                    "COMMUNITY • OPEN SOURCE • ANDROID",
+                    color = aqua,
+                    fontSize = 10.sp,
+                    letterSpacing = 2.sp
+                )
             }
 
-            Spacer(Modifier.height(16.dp))
-
-            Text(
-                "موتور ترجیحی",
-                color = Color.White,
-                fontWeight = FontWeight.Bold
-            )
-
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf(
-                    EngineChoice.AUTO,
-                    EngineChoice.XRAY,
-                    EngineChoice.SING_BOX
-                ).forEach { choice ->
-                    FilterChip(
-                        selected = engine == choice,
-                        onClick = { engine = choice },
-                        label = {
+            item {
+                Card(
+                    colors = CardDefaults.cardColors(
+                        containerColor = card
+                    ),
+                    shape = RoundedCornerShape(24.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(18.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(74.dp)
+                                .background(
+                                    Color(0xFF1A3550),
+                                    CircleShape
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
                             Text(
-                                when (choice) {
-                                    EngineChoice.AUTO -> "خودکار"
-                                    EngineChoice.XRAY -> "Xray"
-                                    EngineChoice.SING_BOX -> "sing-box"
-                                }
+                                "I",
+                                color = aqua,
+                                fontSize = 34.sp,
+                                fontWeight = FontWeight.Black
                             )
                         }
-                    )
-                }
-            }
 
-            Spacer(Modifier.height(12.dp))
+                        Spacer(Modifier.height(10.dp))
 
-            Text(
-                "افزودن کانفیگ یا اشتراک",
-                color = Color.White,
-                fontWeight = FontWeight.Bold
-            )
+                        Text(
+                            "مدیریت کانفیگ‌ها",
+                            color = Color.White,
+                            fontSize = 19.sp,
+                            fontWeight = FontWeight.Bold
+                        )
 
-            OutlinedTextField(
-                value = input,
-                onValueChange = { input = it },
-                modifier = Modifier.fillMaxWidth(),
-                minLines = 2,
-                placeholder = {
-                    Text("VLESS / VMess / Trojan / SS یا متن اشتراک")
-                }
-            )
+                        Text(
+                            "${profiles.size} پروفایل ذخیره‌شده",
+                            color = aqua
+                        )
 
-            Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Button(
-                    onClick = {
-                        add(input, "Manual")
-                        input = ""
-                    },
-                    enabled = input.isNotBlank(),
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Text("افزودن لینک")
-                }
+                        Spacer(Modifier.height(10.dp))
 
-                OutlinedButton(
-                    onClick = { showSources = !showSources },
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Text("منابع HTTPS")
-                }
-            }
+                        Text(
+                            status,
+                            color = Color(0xFFFFC979),
+                            fontSize = 12.sp
+                        )
 
-            OutlinedButton(
-                enabled = !busy,
-                onClick = {
-                    busy = true
+                        Spacer(Modifier.height(14.dp))
 
-                    scope.launch {
-                        var imported = 0
-                        var failed = 0
-                        var currentProfiles = profiles
-
-                        starterSources.forEachIndexed { index, url ->
-                            status = "بررسی منبع ${index + 1} از ${starterSources.size}…"
-
-                            val result = repo.fetch(url)
-
-                            result.onSuccess { body ->
-                                val parsed = LinkParser.parseInput(body, url)
-                                val known = currentProfiles.map { it.uri }.toSet()
-                                val fresh = parsed.filterNot { it.uri in known }
-
-                                if (fresh.isNotEmpty()) {
-                                    val updated = currentProfiles + fresh
-
-                                    try {
-                                        store.save(updated)
-                                        currentProfiles = updated
-                                        imported += fresh.size
-                                        profiles = updated
-                                    } catch (_: Exception) {
-                                        failed++
-                                    }
-                                }
-                            }.onFailure {
-                                failed++
-                            }
+                        Button(
+                            onClick = {
+                                status = "موتور واقعی VPN هنوز نصب و راه‌اندازی نشده است."
+                            },
+                            enabled = false,
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(14.dp)
+                        ) {
+                            Text("اتصال VPN — در انتظار موتور")
                         }
 
-                        status = "بررسی تمام شد؛ $imported کانفیگ جدید، $failed خطا. سلامت سرورها هنوز تست نشده است."
-                        busy = false
+                        Text(
+                            "پس از اتصال موتور واقعی، این دکمه فعال می‌شود.",
+                            color = Color.LightGray,
+                            fontSize = 10.sp
+                        )
                     }
-                },
-                modifier = Modifier.fillMaxWidth()
-            ) {
+                }
+            }
+
+            item {
                 Text(
-                    if (busy) "در حال بررسی منابع…"
-                    else "دریافت ۹ منبع اولیه"
+                    "موتور ترجیحی",
+                    color = Color.White,
+                    fontWeight = FontWeight.Bold
                 )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    listOf(
+                        EngineChoice.AUTO,
+                        EngineChoice.XRAY,
+                        EngineChoice.SING_BOX
+                    ).forEach { choice ->
+
+                        FilterChip(
+                            selected = engine == choice,
+                            onClick = { engine = choice },
+                            label = {
+                                Text(
+                                    when (choice) {
+                                        EngineChoice.AUTO -> "خودکار"
+                                        EngineChoice.XRAY -> "Xray"
+                                        EngineChoice.SING_BOX -> "sing-box"
+                                    }
+                                )
+                            }
+                        )
+                    }
+                }
+
+                Text(
+                    "انتخاب موتور فعلاً فقط یک ترجیح است و اتصال واقعی را تغییر نمی‌دهد.",
+                    color = Color.LightGray,
+                    fontSize = 10.sp
+                )
+            }
+
+            item {
+                Text(
+                    "افزودن کانفیگ",
+                    color = Color.White,
+                    fontWeight = FontWeight.Bold
+                )
+
+                OutlinedTextField(
+                    value = input,
+                    onValueChange = { input = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    minLines = 2,
+                    enabled = storageReady && !busy,
+                    placeholder = {
+                        Text("VLESS / VMess / Trojan / SS")
+                    }
+                )
+
+                Button(
+                    onClick = {
+                        if (addProfiles(input, "Manual")) {
+                            input = ""
+                        }
+                    },
+                    enabled = input.isNotBlank() &&
+                        storageReady && !busy,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("افزودن پروفایل")
+                }
+            }
+
+            item {
+                OutlinedButton(
+                    onClick = {
+                        showSources = !showSources
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        if (showSources) "بستن منابع HTTPS"
+                        else "نمایش منابع اشتراک HTTPS"
+                    )
+                }
             }
 
             if (showSources) {
-                OutlinedTextField(
-                    value = sourceUrl,
-                    onValueChange = { sourceUrl = it },
-                    modifier = Modifier.fillMaxWidth(),
-                    singleLine = true,
-                    placeholder = {
-                        Text("https://example.com/subscription")
-                    }
-                )
+                item {
+                    OutlinedTextField(
+                        value = sourceUrl,
+                        onValueChange = { sourceUrl = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                        enabled = storageReady && !busy,
+                        placeholder = {
+                            Text("https://example.com/subscription")
+                        }
+                    )
 
-                Button(
-                    enabled = sourceUrl.trim().startsWith("https://") && !busy,
-                    onClick = {
-                        busy = true
-                        val url = sourceUrl.trim()
+                    Button(
+                        enabled = sourceUrl.trim()
+                            .startsWith("https://", true) &&
+                            storageReady && !busy,
+                        onClick = {
+                            val url = sourceUrl.trim()
 
-                        scope.launch {
-                            val result = repo.fetch(url)
+                            scope.launch {
+                                busy = true
 
-                            result.onSuccess {
-                                add(it, url)
-                            }.onFailure {
-                                status = "دریافت اشتراک ناموفق بود"
+                                try {
+                                    status = "در حال دریافت اشتراک..."
+
+                                    val result = repo.fetch(url)
+
+                                    result.fold(
+                                        onSuccess = { body ->
+                                            addProfiles(
+                                                body,
+                                                "Subscription"
+                                            )
+                                        },
+                                        onFailure = {
+                                            status = "دریافت اشتراک ناموفق بود."
+                                        }
+                                    )
+                                } catch (e: Exception) {
+                                    status = e.message
+                                        ?: "خطا در دریافت اشتراک."
+                                } finally {
+                                    busy = false
+                                }
                             }
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            if (busy) "در حال دریافت..."
+                            else "دریافت و افزودن اشتراک"
+                        )
+                    }
+                }
+            }
 
-                            busy = false
+            item {
+                Button(
+                    enabled = !busy && storageReady,
+                    onClick = {
+                        scope.launch {
+                            busy = true
+
+                            var imported = 0
+                            var failed = 0
+
+                            try {
+                                for ((index, url) in starterSources.withIndex()) {
+                                    status =
+                                        "بررسی منبع ${index + 1} از ${starterSources.size}"
+
+                                    val result = repo.fetch(url)
+
+                                    result.fold(
+                                        onSuccess = { body ->
+                                            val parsed =
+                                                LinkParser.parseInput(
+                                                    body,
+                                                    "Starter source"
+                                                )
+
+                                            val known =
+                                                profiles.map { it.uri }.toSet()
+
+                                            val fresh =
+                                                parsed.filterNot {
+                                                    it.uri in known
+                                                }
+
+                                            if (fresh.isNotEmpty()) {
+                                                if (persist(profiles + fresh)) {
+                                                    imported += fresh.size
+                                                } else {
+                                                    failed++
+                                                }
+                                            }
+                                        },
+                                        onFailure = {
+                                            failed++
+                                        }
+                                    )
+                                }
+
+                                status =
+                                    "پایان بررسی: $imported پروفایل جدید، $failed خطا. سلامت سرورها هنوز آزمایش نشده است."
+
+                            } catch (e: Exception) {
+                                status = e.message
+                                    ?: "خطا هنگام بررسی منابع."
+                            } finally {
+                                busy = false
+                            }
                         }
                     },
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
-                        if (busy) "در حال دریافت…"
-                        else "دریافت و افزودن اشتراک"
+                        if (busy) "در حال بررسی منابع..."
+                        else "دریافت ۹ منبع اولیه"
                     )
                 }
             }
 
-            Spacer(Modifier.height(12.dp))
-
-            Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
+            item {
                 Text(
-                    "پروفایل‌ها",
+                    "پروفایل‌های من",
                     color = Color.White,
-                    fontWeight = FontWeight.Bold
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 18.sp
                 )
 
                 Text(
-                    "${profiles.size}",
-                    color = aqua
+                    "${visibleProfiles.size} نتیجه",
+                    color = aqua,
+                    fontSize = 12.sp
+                )
+
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    placeholder = {
+                        Text("جست‌وجوی نام یا پروتکل")
+                    }
                 )
             }
 
-            OutlinedTextField(
-                value = searchQuery,
-                onValueChange = { searchQuery = it },
-                modifier = Modifier.fillMaxWidth(),
-                singleLine = true,
-                placeholder = {
-                    Text("جست‌وجوی نام، پروتکل یا منبع")
+            if (visibleProfiles.isEmpty()) {
+                item {
+                    Text(
+                        "هنوز پروفایلی برای نمایش وجود ندارد.",
+                        color = Color.LightGray,
+                        modifier = Modifier.padding(12.dp)
+                    )
                 }
-            )
-
-            val visibleProfiles = profiles.filter { profile ->
-                val query = searchQuery.trim()
-
-                query.isEmpty() ||
-                    profile.safeLabel().contains(query, ignoreCase = true) ||
-                    profile.protocol.contains(query, ignoreCase = true) ||
-                    profile.source.contains(query, ignoreCase = true)
             }
 
-            LazyColumn(
-                Modifier.weight(1f),
-                contentPadding = PaddingValues(bottom = 16.dp)
-            ) {
-                items(visibleProfiles, key = { it.id }) { profile ->
-                    Card(
-                        Modifier
+            items(
+                visibleProfiles,
+                key = { it.id }
+            ) { profile ->
+
+                val selected =
+                    selectedProfileId == profile.id
+
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(
+                        containerColor = if (selected)
+                            Color(0xFF1B3855)
+                        else
+                            card
+                    ),
+                    shape = RoundedCornerShape(16.dp)
+                ) {
+                    Row(
+                        modifier = Modifier
                             .fillMaxWidth()
-                            .padding(vertical = 4.dp),
-                        colors = CardDefaults.cardColors(
-                            containerColor = card
-                        )
+                            .padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(
-                            Modifier.padding(12.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                        RadioButton(
+                            selected = selected,
+                            onClick = {
+                                selectedProfileId = profile.id
+                            }
+                        )
+
+                        Column(
+                            modifier = Modifier.weight(1f)
                         ) {
-                            Column(Modifier.weight(1f)) {
-                                Text(
-                                    profile.safeLabel(),
-                                    color = Color.White,
-                                    fontWeight = FontWeight.SemiBold
-                                )
+                            Text(
+                                profile.safeLabel(),
+                                color = Color.White,
+                                fontWeight = FontWeight.SemiBold
+                            )
 
-                                Text(
-                                    "${profile.protocol} • ${profile.source.take(30)}",
-                                    color = aqua,
-                                    fontSize = 10.sp
-                                )
-                            }
+                            Text(
+                                "${profile.protocol} • ${profile.source}",
+                                color = aqua,
+                                fontSize = 11.sp
+                            )
+                        }
 
-                            TextButton(
-                                onClick = {
-                                    val updated = profiles.filterNot {
-                                        it.id == profile.id
-                                    }
-
-                                    try {
-                                        store.save(updated)
-                                        profiles = updated
-                                        status = "پروفایل حذف شد"
-                                    } catch (_: Exception) {
-                                        status = "حذف ذخیره نشد؛ اطلاعات قبلی حفظ شد"
-                                    }
+                        TextButton(
+                            enabled = storageReady && !busy,
+                            onClick = {
+                                val updated = profiles.filterNot {
+                                    it.id == profile.id
                                 }
-                            ) {
-                                Text("حذف")
+
+                                if (persist(updated)) {
+                                    if (selectedProfileId == profile.id) {
+                                        selectedProfileId = null
+                                    }
+                                    status = "پروفایل حذف شد."
+                                }
                             }
+                        ) {
+                            Text("حذف")
                         }
                     }
                 }
             }
 
-            Text(
-                "پروفایل‌ها در حافظه خصوصی برنامه رمزگذاری می‌شوند.",
-                color = Color(0xFF9BAAC0),
-                fontSize = 10.sp
-            )
+            item {
+                Spacer(Modifier.height(8.dp))
 
-            Spacer(Modifier.height(8.dp))
+                Text(
+                    "ذخیره‌سازی رمزگذاری‌شده با Android Keystore",
+                    color = Color(0xFF9BAAC0),
+                    fontSize = 10.sp
+                )
+
+                Text(
+                    "IMAN VPN • Development Build",
+                    color = Color(0xFF65758D),
+                    fontSize = 10.sp
+                )
+            }
         }
     }
 }
