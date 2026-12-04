@@ -254,8 +254,48 @@ private fun ImanVpnApp(store: EncryptedProfileStore) {
                             Text("اتصال VPN — در انتظار موتور")
                         }
 
+                        Button(
+                            onClick = {
+                                val selected = profiles.firstOrNull {
+                                    it.id == selectedProfileId
+                                }
+
+                                if (selected == null) {
+                                    status = "ابتدا یک پروفایل انتخاب کن."
+                                } else {
+                                    try {
+                                        val config =
+                                            SingBoxConfigBuilder.build(selected)
+
+                                        val error =
+                                            SingBoxConfigValidator.validate(config)
+
+                                        status = if (error == null) {
+                                            "آزمایش موفق: کانفیگ معتبر است."
+                                        } else {
+                                            "کانفیگ نامعتبر است: $error"
+                                        }
+                                    } catch (e: Exception) {
+                                        status = e.message
+                                            ?: "آزمایش کانفیگ ناموفق بود."
+                                    }
+                                }
+                            },
+                            enabled = selectedProfileId != null && !busy,
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(14.dp)
+                        ) {
+                            Text("آزمایش کانفیگ با sing-box")
+                        }
+
                         Text(
-                            "پس از اتصال موتور واقعی، این دکمه فعال می‌شود.",
+                            "این آزمایش فقط اعتبار کانفیگ را بررسی می‌کند و VPN را وصل نمی‌کند.",
+                            color = Color.LightGray,
+                            fontSize = 10.sp
+                        )
+
+                        Text(
+                            "پس از اتصال موتور واقعی، دکمه اتصال فعال می‌شود.",
                             color = Color.LightGray,
                             fontSize = 10.sp
                         )
