@@ -1,9 +1,16 @@
 
 package com.iman.vpn
 
+import android.app.Activity
+import android.content.Context
+import android.content.Intent
+import android.net.VpnService
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -16,6 +23,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -39,6 +47,7 @@ private val aqua = Color(0xFF62D8FF)
 @Composable
 private fun ImanVpnApp(store: EncryptedProfileStore) {
 
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val repo = remember { SubscriptionRepository() }
 
@@ -68,6 +77,8 @@ private fun ImanVpnApp(store: EncryptedProfileStore) {
 
     var busy by remember { mutableStateOf(false) }
     var showSources by remember { mutableStateOf(false) }
+    var pendingVpnConfig by remember { mutableStateOf<String?>(null) }
+    var connecting by remember { mutableStateOf(false) }
 
     var status by remember {
         mutableStateOf(
@@ -75,6 +86,31 @@ private fun ImanVpnApp(store: EncryptedProfileStore) {
                 ?: "برنامه آماده مدیریت پروفایل‌ها است."
         )
     }
+
+    val vpnPermissionLauncher =
+        rememberLauncherForActivityResult(
+            ActivityResultContracts.StartActivityForResult()
+        ) { result ->
+
+            val config = pendingVpnConfig
+            pendingVpnConfig = null
+
+            if (result.resultCode == Activity.RESULT_OK &&
+                !config.isNullOrBlank()
+            ) {
+                try {
+                    startImanVpn(context, config)
+                    connecting = true
+                    status = "درخواست شروع موتور ارسال شد. در حال بررسی اتصال..."
+                } catch (e: Exception) {
+                    connecting = false
+                    status = e.message ?: "شروع سرویس VPN ناموفق بود."
+                }
+            } else {
+                connecting = false
+                status = "مجوز VPN تأیید نشد."
+            }
+        }
 
     val starterSources = remember {
         listOf(
@@ -127,9 +163,7 @@ private fun ImanVpnApp(store: EncryptedProfileStore) {
             return false
         }
 
-        val updated = profiles + fresh
-
-        if (persist(updated)) {
+        if (persist(profiles + fresh)) {
             status = "${fresh.size} پروفایل جدید اضافه شد."
             return true
         }
@@ -154,7 +188,6 @@ private fun ImanVpnApp(store: EncryptedProfileStore) {
             onSurface = Color.White
         )
     ) {
-
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
@@ -245,13 +278,67 @@ private fun ImanVpnApp(store: EncryptedProfileStore) {
 
                         Button(
                             onClick = {
-                                status = "موتور واقعی VPN هنوز نصب و راه‌اندازی نشده است."
+                                if (connecting) {
+                                    val stopIntent = Intent(
+                                        context,
+                                        ImanVpnService::class.java
+                                    ).apply {
+                                        action = ImanVpnService.ACTION_STOP
+                                    }
+
+                                    try {
+                                        context.startService(stopIntent)
+                                        connecting = false
+                                        status = "درخواست قطع اتصال ارسال شد."
+                                    } catch (e: Exception) {
+                                        status = e.message ?: "قطع اتصال ناموفق بود."
+                                    }
+                                } else {
+                                    val selected = profiles.firstOrNull {
+                                        it.id == selectedProfileId
+                                    }
+
+                                    if (selected == null) {
+                                        status = "ابتدا یک پروفایل انتخاب کن."
+                                    } else {
+                                        try {
+                                            val config =
+                                                SingBoxConfigBuilder.build(selected)
+
+                                            val error =
+                                                SingBoxConfigValidator.validate(config)
+
+                                            if (error != null) {
+                                                status = "کانفیگ نامعتبر است: $error"
+                                            } else {
+                                                val permission =
+                                                    VpnService.prepare(context)
+
+                                                if (permission != null) {
+                                                    pendingVpnConfig = config
+                                                    vpnPermissionLauncher.launch(permission)
+                                                } else {
+                                                    startImanVpn(context, config)
+                                                    connecting = true
+                                                    status = "درخواست شروع موتور ارسال شد."
+                                                }
+                                            }
+                                        } catch (e: Exception) {
+                                            connecting = false
+                                            status = e.message
+                                                ?: "آماده‌سازی اتصال ناموفق بود."
+                                        }
+                                    }
+                                }
                             },
-                            enabled = false,
+                            enabled = selectedProfileId != null || connecting,
                             modifier = Modifier.fillMaxWidth(),
                             shape = RoundedCornerShape(14.dp)
                         ) {
-                            Text("اتصال VPN — در انتظار موتور")
+                            Text(
+                                if (connecting) "قطع اتصال VPN"
+                                else "اتصال با sing-box"
+                            )
                         }
 
                         Button(
@@ -271,7 +358,7 @@ private fun ImanVpnApp(store: EncryptedProfileStore) {
                                             SingBoxConfigValidator.validate(config)
 
                                         status = if (error == null) {
-                                            "آزمایش موفق: کانفیگ معتبر است."
+                                            "آزمایش موفق: موتور کانفیگ را معتبر دانست."
                                         } else {
                                             "کانفیگ نامعتبر است: $error"
                                         }
@@ -281,7 +368,7 @@ private fun ImanVpnApp(store: EncryptedProfileStore) {
                                     }
                                 }
                             },
-                            enabled = selectedProfileId != null && !busy,
+                            enabled = selectedProfileId != null && !busy && !connecting,
                             modifier = Modifier.fillMaxWidth(),
                             shape = RoundedCornerShape(14.dp)
                         ) {
@@ -289,13 +376,7 @@ private fun ImanVpnApp(store: EncryptedProfileStore) {
                         }
 
                         Text(
-                            "این آزمایش فقط اعتبار کانفیگ را بررسی می‌کند و VPN را وصل نمی‌کند.",
-                            color = Color.LightGray,
-                            fontSize = 10.sp
-                        )
-
-                        Text(
-                            "پس از اتصال موتور واقعی، دکمه اتصال فعال می‌شود.",
+                            "تأیید کانفیگ به معنی اتصال موفق به سرور نیست.",
                             color = Color.LightGray,
                             fontSize = 10.sp
                         )
@@ -319,7 +400,6 @@ private fun ImanVpnApp(store: EncryptedProfileStore) {
                         EngineChoice.XRAY,
                         EngineChoice.SING_BOX
                     ).forEach { choice ->
-
                         FilterChip(
                             selected = engine == choice,
                             onClick = { engine = choice },
@@ -337,7 +417,7 @@ private fun ImanVpnApp(store: EncryptedProfileStore) {
                 }
 
                 Text(
-                    "انتخاب موتور فعلاً فقط یک ترجیح است و اتصال واقعی را تغییر نمی‌دهد.",
+                    "در این نسخه فقط موتور sing-box برای اتصال پیاده‌سازی شده است.",
                     color = Color.LightGray,
                     fontSize = 10.sp
                 )
@@ -357,7 +437,7 @@ private fun ImanVpnApp(store: EncryptedProfileStore) {
                     minLines = 2,
                     enabled = storageReady && !busy,
                     placeholder = {
-                        Text("VLESS / VMess / Trojan / SS")
+                        Text("VLESS / Trojan")
                     }
                 )
 
@@ -367,8 +447,7 @@ private fun ImanVpnApp(store: EncryptedProfileStore) {
                             input = ""
                         }
                     },
-                    enabled = input.isNotBlank() &&
-                        storageReady && !busy,
+                    enabled = input.isNotBlank() && storageReady && !busy,
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text("افزودن پروفایل")
@@ -414,15 +493,11 @@ private fun ImanVpnApp(store: EncryptedProfileStore) {
 
                                 try {
                                     status = "در حال دریافت اشتراک..."
-
                                     val result = repo.fetch(url)
 
                                     result.fold(
                                         onSuccess = { body ->
-                                            addProfiles(
-                                                body,
-                                                "Subscription"
-                                            )
+                                            addProfiles(body, "Subscription")
                                         },
                                         onFailure = {
                                             status = "دریافت اشتراک ناموفق بود."
@@ -452,7 +527,6 @@ private fun ImanVpnApp(store: EncryptedProfileStore) {
                     onClick = {
                         scope.launch {
                             busy = true
-
                             var imported = 0
                             var failed = 0
 
@@ -494,8 +568,7 @@ private fun ImanVpnApp(store: EncryptedProfileStore) {
                                 }
 
                                 status =
-                                    "پایان بررسی: $imported پروفایل جدید، $failed خطا. سلامت سرورها هنوز آزمایش نشده است."
-
+                                    "پایان بررسی: $imported پروفایل جدید، $failed خطا."
                             } catch (e: Exception) {
                                 status = e.message
                                     ?: "خطا هنگام بررسی منابع."
@@ -553,8 +626,7 @@ private fun ImanVpnApp(store: EncryptedProfileStore) {
                 key = { it.id }
             ) { profile ->
 
-                val selected =
-                    selectedProfileId == profile.id
+                val selected = selectedProfileId == profile.id
 
                 Card(
                     modifier = Modifier.fillMaxWidth(),
@@ -596,7 +668,7 @@ private fun ImanVpnApp(store: EncryptedProfileStore) {
                         }
 
                         TextButton(
-                            enabled = storageReady && !busy,
+                            enabled = storageReady && !busy && !connecting,
                             onClick = {
                                 val updated = profiles.filterNot {
                                     it.id == profile.id
@@ -632,5 +704,18 @@ private fun ImanVpnApp(store: EncryptedProfileStore) {
                 )
             }
         }
+    }
+}
+
+private fun startImanVpn(context: Context, config: String) {
+    val intent = Intent(context, ImanVpnService::class.java).apply {
+        action = ImanVpnService.ACTION_START
+        putExtra(ImanVpnService.EXTRA_CONFIG, config)
+    }
+
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        context.startForegroundService(intent)
+    } else {
+        context.startService(intent)
     }
 }
