@@ -29,6 +29,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.iman.vpn.core.*
 import com.iman.vpn.data.*
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -87,6 +88,44 @@ private fun ImanVpnApp(store: EncryptedProfileStore) {
         )
     }
 
+    // Start the VPN and test Google through the VPN network.
+    fun startAndTest(config: String) {
+        try {
+            startImanVpn(context, config)
+            connecting = true
+            status = "موتور در حال راه‌اندازی است؛ منتظر آزمایش Google..."
+
+            scope.launch {
+                delay(1000)
+
+                val result = testVpnConnection(context)
+
+                if (result.success) {
+                    connecting = true
+                    status = result.message
+                } else {
+                    val stopIntent = Intent(
+                        context,
+                        ImanVpnService::class.java
+                    ).apply {
+                        action = ImanVpnService.ACTION_STOP
+                    }
+
+                    runCatching {
+                        context.startService(stopIntent)
+                    }
+
+                    connecting = false
+                    status = result.message +
+                        "\nVPN متوقف شد تا اینترنت عادی برگردد."
+                }
+            }
+        } catch (e: Exception) {
+            connecting = false
+            status = e.message ?: "شروع VPN ناموفق بود."
+        }
+    }
+
     val vpnPermissionLauncher =
         rememberLauncherForActivityResult(
             ActivityResultContracts.StartActivityForResult()
@@ -95,17 +134,11 @@ private fun ImanVpnApp(store: EncryptedProfileStore) {
             val config = pendingVpnConfig
             pendingVpnConfig = null
 
-            if (result.resultCode == Activity.RESULT_OK &&
+            if (
+                result.resultCode == Activity.RESULT_OK &&
                 !config.isNullOrBlank()
             ) {
-                try {
-                    startImanVpn(context, config)
-                    connecting = true
-                    status = "درخواست شروع موتور ارسال شد. در حال بررسی اتصال..."
-                } catch (e: Exception) {
-                    connecting = false
-                    status = e.message ?: "شروع سرویس VPN ناموفق بود."
-                }
+                startAndTest(config)
             } else {
                 connecting = false
                 status = "مجوز VPN تأیید نشد."
@@ -291,7 +324,8 @@ private fun ImanVpnApp(store: EncryptedProfileStore) {
                                         connecting = false
                                         status = "درخواست قطع اتصال ارسال شد."
                                     } catch (e: Exception) {
-                                        status = e.message ?: "قطع اتصال ناموفق بود."
+                                        status = e.message
+                                            ?: "قطع اتصال ناموفق بود."
                                     }
                                 } else {
                                     val selected = profiles.firstOrNull {
@@ -318,9 +352,7 @@ private fun ImanVpnApp(store: EncryptedProfileStore) {
                                                     pendingVpnConfig = config
                                                     vpnPermissionLauncher.launch(permission)
                                                 } else {
-                                                    startImanVpn(context, config)
-                                                    connecting = true
-                                                    status = "درخواست شروع موتور ارسال شد."
+                                                    startAndTest(config)
                                                 }
                                             }
                                         } catch (e: Exception) {
@@ -337,7 +369,7 @@ private fun ImanVpnApp(store: EncryptedProfileStore) {
                         ) {
                             Text(
                                 if (connecting) "قطع اتصال VPN"
-                                else "اتصال با sing-box"
+                                else "اتصال و آزمایش اینترنت"
                             )
                         }
 
@@ -358,7 +390,7 @@ private fun ImanVpnApp(store: EncryptedProfileStore) {
                                             SingBoxConfigValidator.validate(config)
 
                                         status = if (error == null) {
-                                            "آزمایش موفق: موتور کانفیگ را معتبر دانست."
+                                            "ساختار کانفیگ معتبر است؛ اتصال هنوز آزمایش نشده."
                                         } else {
                                             "کانفیگ نامعتبر است: $error"
                                         }
@@ -368,15 +400,16 @@ private fun ImanVpnApp(store: EncryptedProfileStore) {
                                     }
                                 }
                             },
-                            enabled = selectedProfileId != null && !busy && !connecting,
+                            enabled = selectedProfileId != null &&
+                                !busy && !connecting,
                             modifier = Modifier.fillMaxWidth(),
                             shape = RoundedCornerShape(14.dp)
                         ) {
-                            Text("آزمایش کانفیگ با sing-box")
+                            Text("آزمایش ساختار کانفیگ")
                         }
 
                         Text(
-                            "تأیید کانفیگ به معنی اتصال موفق به سرور نیست.",
+                            "تأیید ساختار کانفیگ به معنی اتصال موفق به سرور نیست.",
                             color = Color.LightGray,
                             fontSize = 10.sp
                         )
