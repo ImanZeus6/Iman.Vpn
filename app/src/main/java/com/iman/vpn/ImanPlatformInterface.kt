@@ -103,6 +103,7 @@ class ImanPlatformInterface(
     override fun getInterfaces(): NetworkInterfaceIterator {
         return object : NetworkInterfaceIterator {
             override fun hasNext(): Boolean = false
+
             override fun next(): io.nekohasekai.libbox.NetworkInterface {
                 throw NoSuchElementException()
             }
@@ -156,15 +157,6 @@ class ImanPlatformInterface(
         error("Bridge is not supported")
     }
 
-    override fun usePlatformAutoRedirect(): Boolean = false
-
-    override fun createAutoRedirect(
-        options: ByteArray?,
-        handler: AutoRedirectHandler?
-    ): AutoRedirectSession {
-        error("Auto redirect is not supported")
-    }
-
     override fun lookupUser(username: String?): PlatformUser {
         return PlatformUser().apply {
             this.username = username ?: "android"
@@ -175,4 +167,8 @@ class ImanPlatformInterface(
     }
 
     override fun registerMyInterface(name: String?) {}
+
+    override fun sendNotification(notification: Notification) {}
+
+    override fun cancelNotification(identifier: String, typeID: Int) {}
 }
