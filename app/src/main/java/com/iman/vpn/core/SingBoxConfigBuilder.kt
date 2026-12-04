@@ -9,7 +9,11 @@ import java.net.URLDecoder
 object SingBoxConfigBuilder {
 
     fun build(profile: ProxyProfile): String {
-        val uri = URI(profile.uri)
+
+        // Remove the profile name after # before parsing the URI.
+        val cleanUri = profile.uri.substringBefore('#').trim()
+        val uri = URI(cleanUri)
+
         val scheme = uri.scheme?.lowercase()
             ?: error("Invalid profile scheme")
 
@@ -126,10 +130,9 @@ object SingBoxConfigBuilder {
             if (security == "reality") {
                 put("reality", JSONObject().apply {
                     put("enabled", true)
-                    put(
-                        "public_key",
-                        query["pbk"] ?: error("Reality public key missing")
-                    )
+                    put("public_key", query["pbk"]
+                        ?: error("Reality public key missing"))
+
                     query["sid"]?.takeIf { it.isNotBlank() }
                         ?.let { put("short_id", it) }
                 })
